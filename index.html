@@ -146,6 +146,7 @@
 <div class="menu" id="menu"><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
+<input type="file" id="importTxt" accept=".txt,.md,text/plain,text/markdown" multiple hidden>
 
 <script>
 const KEY = 'my-notes-v1';
@@ -353,8 +354,20 @@ $('moreBtn').onclick = () => menu([
   { label: '⬇️ Скачать всё одним текстовым файлом (.txt)', fn: exportTXT },
   { label: '💾 Сохранить резервную копию (.json)', fn: exportJSON },
   { label: '📥 Восстановить из резервной копии', fn: () => $('importFile').click() },
+  { label: '📄 Импорт текстовых файлов (.txt) — каждый файл станет заметкой', fn: () => $('importTxt').click() },
   { hint: 'Заметки хранятся только на этом устройстве. Иногда делай резервную копию.' },
 ]);
+$('importTxt').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length) return;
+  const folderId = curFolder === ALL || curFolder === NONE ? null : curFolder;
+  for (const f of files) {
+    const body = (await f.text()).replace(/\r\n/g, '\n');
+    const t = f.lastModified || Date.now();
+    db.notes.push({ id: uid(), folderId, title: f.name.replace(/\.(txt|md)$/i, ''), body, created: t, updated: t });
+  }
+  save(true); renderAll(); toast(`Импортировано заметок: ${files.length}`);
+};
 $('importFile').onchange = e => { if (e.target.files[0]) importJSON(e.target.files[0]); e.target.value = ''; };
 
 $('folderMenuBtn').onclick = () => {
