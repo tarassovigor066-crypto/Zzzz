@@ -216,7 +216,7 @@ function visibleNotes() {
   return db.notes
     .filter(n => curFolder === ALL || (curFolder === NONE ? !n.folderId : n.folderId === curFolder))
     .filter(n => !q || (n.title + '\n' + n.body).toLowerCase().includes(q))
-    .sort((a, b) => b.updated - a.updated);
+    .sort((a, b) => (!!b.pinned - !!a.pinned) || b.updated - a.updated);
 }
 
 function renderList() {
@@ -233,7 +233,7 @@ function renderList() {
     const prev = (n.title.trim() ? lines[0] : lines[1]) || '';
     const where = curFolder === ALL && n.folderId ? ` · <span class="f">${esc(folderName(n.folderId))}</span>` : '';
     return `<button class="note ${curNote === n.id ? 'active' : ''}" data-n="${n.id}">
-      <div class="t">${esc(title)}</div>${prev ? `<div class="p">${esc(prev)}</div>` : ''}
+      <div class="t">${n.pinned ? '📌 ' : ''}${esc(title)}</div>${prev ? `<div class="p">${esc(prev)}</div>` : ''}
       <div class="d">${fmt(n.updated)}${where}</div></button>`;
   }).join('');
 }
@@ -374,6 +374,8 @@ $('folderMenuBtn').onclick = () => {
 $('noteMenuBtn').onclick = () => {
   const n = db.notes.find(x => x.id === curNote); if (!n) return;
   menu([
+    { label: n.pinned ? '📌 Открепить' : '📌 Закрепить наверху', fn: () => {
+      n.pinned = !n.pinned; save(true); renderAll(); toast(n.pinned ? 'Закреплено' : 'Откреплено'); } },
     { label: '📋 Скопировать текст', fn: () => navigator.clipboard.writeText((n.title ? n.title + '\n\n' : '') + n.body).then(() => toast('Скопировано')) },
     { label: '⬇️ Скачать заметку (.txt)', fn: () => download(safe(n.title) + '.txt', (n.title ? n.title + '\n\n' : '') + n.body) },
     { label: '🗑 Удалить заметку', danger: true, fn: () => {
