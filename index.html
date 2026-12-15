@@ -87,6 +87,18 @@
   .sheet .danger { color: var(--danger); }
   .sheet .hint { color: var(--muted); font-size: 13px; padding: 8px 16px; }
 
+  .dlg { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; z-index: 15;
+    align-items: center; justify-content: center; padding: 20px; }
+  .dlg.open { display: flex; }
+  .dlg-box { background: var(--panel); border-radius: 16px; padding: 20px; width: 100%; max-width: 380px; }
+  .dlg-t { font-size: 17px; font-weight: 600; margin-bottom: 14px; white-space: pre-line; }
+  #dlgIn { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--bg); outline: none; margin-bottom: 16px; }
+  #dlgIn:focus { border-color: var(--accent); }
+  .dlg-b { display: flex; justify-content: flex-end; gap: 8px; }
+  .dlg-b button { padding: 10px 16px; border-radius: 10px; }
+  #dlgYes { background: var(--accent); color: #1e1f24; font-weight: 600; }
+  #dlgYes.danger { background: var(--danger); color: #fff; }
   .toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom));
     transform: translateX(-50%); background: #000c; padding: 10px 16px; border-radius: 10px;
     font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
@@ -144,6 +156,11 @@
 
 <button class="fab" id="newNote" title="Новая заметка">+</button>
 <div class="menu" id="menu"><div class="sheet" id="sheet"></div></div>
+<div class="dlg" id="dlg"><form class="dlg-box" id="dlgForm">
+  <div class="dlg-t" id="dlgText"></div>
+  <input id="dlgIn" autocomplete="off">
+  <div class="dlg-b"><button type="button" id="dlgNo">Отмена</button><button type="submit" id="dlgYes">OK</button></div>
+</form></div>
 <div class="toast" id="toast"></div>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <input type="file" id="importTxt" accept=".txt,.md,text/plain,text/markdown" multiple hidden>
@@ -278,11 +295,30 @@ function onEdit() {
   save(); $('meta').textContent = 'Изменено ' + fmt(n.updated); renderList(); renderFolders();
 }
 
-function addFolder() {
-  const name = (prompt('Название папки:') || '').trim(); if (!name) return;
+async function addFolder() {
+  const name = ((await ask('Название папки', '')) || '').trim(); if (!name) return;
   const f = { id: uid(), name }; db.folders.push(f); save();
   curFolder = f.id; renderAll(); go('list');
 }
+
+// Своё окно вместо системного (без адреса сайта сверху)
+function dialog(text, value, danger) {
+  return new Promise(res => {
+    const input = value !== null;
+    $('dlgText').textContent = text;
+    $('dlgIn').hidden = !input; $('dlgIn').value = input ? value : '';
+    $('dlgYes').textContent = danger ? 'Удалить' : 'OK';
+    $('dlgYes').classList.toggle('danger', !!danger);
+    $('dlg').classList.add('open');
+    if (input) setTimeout(() => $('dlgIn').focus(), 30);
+    const done = v => { $('dlg').classList.remove('open'); $('dlgForm').onsubmit = $('dlgNo').onclick = $('dlg').onclick = null; res(v); };
+    $('dlgForm').onsubmit = e => { e.preventDefault(); done(input ? $('dlgIn').value : true); };
+    $('dlgNo').onclick = () => done(input ? null : false);
+    $('dlg').onclick = e => { if (e.target.id === 'dlg') done(input ? null : false); };
+  });
+}
+const ask = (text, value) => dialog(text, value ?? '');
+const sure = text => dialog(text, null, true);
 
 function menu(items) {
   $('sheet').innerHTML = items.map((it, i) =>
@@ -373,12 +409,12 @@ $('importFile').onchange = e => { if (e.target.files[0]) importJSON(e.target.fil
 $('folderMenuBtn').onclick = () => {
   const f = db.folders.find(x => x.id === curFolder); if (!f) return;
   menu([
-    { label: '✏️ Переименовать папку', fn: () => {
-      const name = (prompt('Новое название:', f.name) || '').trim();
+    { label: '✏️ Переименовать папку', fn: async () => {
+      const name = ((await ask('Новое название', f.name)) || '').trim();
       if (name) { f.name = name; save(); renderAll(); } } },
-    { label: '🗑 Удалить папку', danger: true, fn: () => {
+    { label: '🗑 Удалить папку', danger: true, fn: async () => {
       const cnt = db.notes.filter(n => n.folderId === f.id).length;
-      if (!confirm(`Удалить папку «${f.name}»?` + (cnt ? `\n${cnt} заметок переедут в «Без папки».` : ''))) return;
+      if (!await sure(`Удалить папку «${f.name}»?` + (cnt ? `\n${cnt} заметок переедут в «Без папки».` : ''))) return;
       db.notes.forEach(n => { if (n.folderId === f.id) n.folderId = null; });
       db.folders = db.folders.filter(x => x.id !== f.id); curFolder = ALL; save(); renderAll(); } },
   ]);
@@ -391,8 +427,8 @@ $('noteMenuBtn').onclick = () => {
       n.pinned = !n.pinned; save(true); renderAll(); toast(n.pinned ? 'Закреплено' : 'Откреплено'); } },
     { label: '📋 Скопировать текст', fn: () => navigator.clipboard.writeText((n.title ? n.title + '\n\n' : '') + n.body).then(() => toast('Скопировано')) },
     { label: '⬇️ Скачать заметку (.txt)', fn: () => download(safe(n.title) + '.txt', (n.title ? n.title + '\n\n' : '') + n.body) },
-    { label: '🗑 Удалить заметку', danger: true, fn: () => {
-      if (!confirm('Удалить заметку?')) return;
+    { label: '🗑 Удалить заметку', danger: true, fn: async () => {
+      if (!await sure('Удалить заметку?')) return;
       db.notes = db.notes.filter(x => x.id !== n.id); curNote = null; save(true); renderAll();
       if (document.body.dataset.view === 'editor') history.back(); } },
   ]);
