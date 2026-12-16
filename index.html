@@ -271,7 +271,14 @@ function renderEditor() {
 function renderAll() { renderFolders(); renderList(); renderEditor(); }
 
 /* ---------- Действия ---------- */
-function openNote(id) { closeEmptyNote(id); curNote = id; renderAll(); go('editor'); }
+function openNote(id) {
+  closeEmptyNote(id); curNote = id; renderAll(); go('editor');
+  // открываем сразу в конце текста, курсор тоже ставим в конец
+  requestAnimationFrame(() => {
+    const b = $('body'); b.scrollTop = b.scrollHeight;
+    try { b.setSelectionRange(b.value.length, b.value.length); } catch {}
+  });
+}
 
 function newNote() {
   const n = { id: uid(), folderId: curFolder === ALL || curFolder === NONE ? null : curFolder,

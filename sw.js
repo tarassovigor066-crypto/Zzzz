@@ -1,5 +1,5 @@
 // Кэширует приложение, чтобы оно работало без интернета.
-const CACHE = 'notes-v6';
+const CACHE = 'notes-v7';
 const FILES = ['./', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
