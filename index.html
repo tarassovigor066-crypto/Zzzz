@@ -49,6 +49,11 @@
   .sep { height: 1px; background: var(--line); margin: 8px 4px; }
   .add-folder { color: var(--accent); }
 
+  .backup { margin: 8px 8px 0; padding: 12px; border-radius: 12px; background: #3a3522;
+    font-size: 14px; line-height: 1.4; }
+  .backup span { color: var(--muted); }
+  .backup button { margin-top: 10px; width: 100%; padding: 10px; border-radius: 10px;
+    background: var(--accent); color: #1e1f24; font-weight: 600; }
   .search { margin: 8px 8px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
     background: var(--panel); width: calc(100% - 16px); outline: none; }
   .search:focus { border-color: var(--accent); }
@@ -134,6 +139,11 @@
       <h1 id="listTitle">Все заметки</h1>
       <button class="icon" id="folderMenuBtn" title="Папка">⋯</button>
     </header>
+    <div class="backup" id="backupBar" hidden>
+      <div>⚠️ Заметки хранятся только в памяти браузера. Если очистить данные Chrome — они пропадут.
+        Сохрани копию в файл, она останется в «Загрузках». <span id="lastBackup"></span></div>
+      <button id="backupNow">💾 Сохранить копию</button>
+    </div>
     <input class="search" id="search" type="search" placeholder="Поиск…">
     <div class="scroll" id="noteList"></div>
   </section>
@@ -174,7 +184,10 @@ let db = load();
 let curFolder = ALL, curNote = null, query = '';
 
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.notes) return d; } catch {}
+  const raw = localStorage.getItem(KEY);
+  try { const d = JSON.parse(raw); if (d && d.notes) return d; } catch {}
+  // если данные почему-то не читаются — не затираем их, а откладываем в сторону
+  if (raw) try { localStorage.setItem(KEY + '-broken-' + Date.now(), raw); } catch {}
   return { folders: [], notes: [] };
 }
 let saveTimer;
@@ -268,7 +281,8 @@ function renderEditor() {
     db.folders.map(f => `<option value="${f.id}" ${n.folderId === f.id ? 'selected' : ''}>📁 ${esc(f.name)}</option>`).join('');
 }
 
-function renderAll() { renderFolders(); renderList(); renderEditor(); }
+function renderAll() { renderFolders(); renderList(); renderEditor(); renderBackup(); }
+$('backupNow').onclick = () => exportJSON();
 
 /* ---------- Действия ---------- */
 function openNote(id) {
@@ -345,7 +359,19 @@ function download(name, text, type = 'text/plain') {
 const safe = s => (s || 'заметка').replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 60) || 'заметка';
 const stamp = () => new Date().toISOString().slice(0, 10);
 
-function exportJSON() { download(`заметки-${stamp()}.json`, JSON.stringify(db, null, 1), 'application/json'); }
+const BKEY = 'my-notes-last-backup';
+const lastBackup = () => +localStorage.getItem(BKEY) || 0;
+function exportJSON() {
+  download(`notes-backup-${stamp()}.json`, JSON.stringify(db, null, 1), 'application/json');
+  localStorage.setItem(BKEY, Date.now()); renderBackup(); toast('Копия сохранена в «Загрузки»');
+}
+// Напоминание: есть изменения после последней копии и прошло больше 3 дней
+function renderBackup() {
+  const lb = lastBackup();
+  const changed = db.notes.some(n => n.updated > lb && (n.title.trim() || n.body.trim()));
+  $('backupBar').hidden = !(changed && Date.now() - lb > 3 * 864e5);
+  $('lastBackup').textContent = lb ? 'Последняя копия: ' + fmt(lb) + '.' : 'Копий ещё не было.';
+}
 function exportTXT() {
   const groups = [[null, 'Без папки'], ...db.folders.map(f => [f.id, f.name])];
   let out = '';
@@ -355,7 +381,7 @@ function exportTXT() {
     out += `══════════ ${name} ══════════\n\n`;
     ns.forEach(n => out += `# ${n.title || 'Без названия'}\n(${fmt(n.updated)})\n\n${n.body}\n\n──────────\n\n`);
   });
-  download(`заметки-${stamp()}.txt`, out || 'Заметок нет');
+  download(`notes-all-${stamp()}.txt`, out || 'Заметок нет');
 }
 function importJSON(file) {
   const r = new FileReader();
@@ -398,7 +424,7 @@ $('moreBtn').onclick = () => menu([
   { label: '💾 Сохранить резервную копию (.json)', fn: exportJSON },
   { label: '📥 Восстановить из резервной копии', fn: () => $('importFile').click() },
   { label: '📄 Импорт текстовых файлов (.txt) — каждый файл станет заметкой', fn: () => $('importTxt').click() },
-  { hint: 'Заметки хранятся только на этом устройстве. Иногда делай резервную копию.' },
+  { hint: 'Заметки хранятся только в памяти этого браузера. Не очищай данные Chrome и иногда сохраняй копию — файл из «Загрузок» потом можно восстановить.' },
 ]);
 $('importTxt').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
