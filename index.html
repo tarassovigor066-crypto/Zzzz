@@ -140,8 +140,8 @@
       <button class="icon" id="folderMenuBtn" title="Папка">⋯</button>
     </header>
     <div class="backup" id="backupBar" hidden>
-      <div>⚠️ Заметки хранятся только в памяти браузера. Если очистить данные Chrome — они пропадут.
-        Сохрани копию в файл, она останется в «Загрузках». <span id="lastBackup"></span></div>
+      <div><span id="backupText">⚠️ Заметки хранятся только в памяти браузера. Если очистить данные Chrome — они пропадут.
+        Сохрани копию в файл, она останется в «Загрузках».</span> <span id="lastBackup"></span></div>
       <button id="backupNow">💾 Сохранить копию</button>
     </div>
     <input class="search" id="search" type="search" placeholder="Поиск…">
@@ -178,6 +178,7 @@
 <script>
 const KEY = 'my-notes-v1';
 const ALL = '__all', NONE = '__none';
+const IS_APP = !!window.Android; // запущено внутри Android-приложения
 const $ = id => document.getElementById(id);
 
 let db = load();
@@ -220,6 +221,14 @@ function go(v) {
   if (order[v] > order[cur] && matchMedia('(max-width:760px)').matches) history.pushState({ v }, '');
   setView(v);
 }
+// кнопка «назад» в Android-приложении
+window.androidBack = () => {
+  if ($('dlg').classList.contains('open')) { $('dlgNo').click(); return true; }
+  if ($('menu').classList.contains('open')) { closeMenu(); return true; }
+  if (document.body.dataset.view === 'folders') return false;
+  history.back(); return true;
+};
+if (IS_APP) $('backupText').textContent = '💾 Давно не было резервной копии. Сохрани её в «Загрузки» — пригодится, если сменишь телефон или удалишь приложение.';
 addEventListener('popstate', e => {
   if (document.body.dataset.view === 'editor') closeEmptyNote();
   setView(e.state ? e.state.v : 'folders');
@@ -351,10 +360,12 @@ function closeMenu() { $('menu').classList.remove('open'); }
 $('menu').onclick = e => { if (e.target.id === 'menu') closeMenu(); };
 
 function download(name, text, type = 'text/plain') {
+  if (IS_APP) return Android.saveFile(name, type, text);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
   a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  return true;
 }
 const safe = s => (s || 'заметка').replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 60) || 'заметка';
 const stamp = () => new Date().toISOString().slice(0, 10);
@@ -362,14 +373,15 @@ const stamp = () => new Date().toISOString().slice(0, 10);
 const BKEY = 'my-notes-last-backup';
 const lastBackup = () => +localStorage.getItem(BKEY) || 0;
 function exportJSON() {
-  download(`notes-backup-${stamp()}.json`, JSON.stringify(db, null, 1), 'application/json');
-  localStorage.setItem(BKEY, Date.now()); renderBackup(); toast('Копия сохранена в «Загрузки»');
+  if (!download(`notes-backup-${stamp()}.json`, JSON.stringify(db, null, 1), 'application/json')) return;
+  localStorage.setItem(BKEY, Date.now()); renderBackup(); if (!IS_APP) toast('Копия сохранена в «Загрузки»');
 }
 // Напоминание: есть изменения после последней копии и прошло больше 3 дней
 function renderBackup() {
   const lb = lastBackup();
   const changed = db.notes.some(n => n.updated > lb && (n.title.trim() || n.body.trim()));
-  $('backupBar').hidden = !(changed && Date.now() - lb > 3 * 864e5);
+  // в приложении заметки не зависят от Chrome — напоминаем реже, раз в неделю
+  $('backupBar').hidden = !(changed && Date.now() - lb > (IS_APP ? 7 : 3) * 864e5);
   $('lastBackup').textContent = lb ? 'Последняя копия: ' + fmt(lb) + '.' : 'Копий ещё не было.';
 }
 function exportTXT() {
@@ -424,7 +436,9 @@ $('moreBtn').onclick = () => menu([
   { label: '💾 Сохранить резервную копию (.json)', fn: exportJSON },
   { label: '📥 Восстановить из резервной копии', fn: () => $('importFile').click() },
   { label: '📄 Импорт текстовых файлов (.txt) — каждый файл станет заметкой', fn: () => $('importTxt').click() },
-  { hint: 'Заметки хранятся только в памяти этого браузера. Не очищай данные Chrome и иногда сохраняй копию — файл из «Загрузок» потом можно восстановить.' },
+  { hint: IS_APP
+    ? 'Заметки хранятся в памяти приложения — очистка Chrome их не трогает. Пропадут только если удалить приложение или «Очистить данные» в его настройках. Иногда сохраняй копию на всякий случай.'
+    : 'Заметки хранятся только в памяти этого браузера. Не очищай данные Chrome и иногда сохраняй копию — файл из «Загрузок» потом можно восстановить.' },
 ]);
 $('importTxt').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
@@ -458,7 +472,8 @@ $('noteMenuBtn').onclick = () => {
   menu([
     { label: n.pinned ? '📌 Открепить' : '📌 Закрепить наверху', fn: () => {
       n.pinned = !n.pinned; save(true); renderAll(); toast(n.pinned ? 'Закреплено' : 'Откреплено'); } },
-    { label: '📋 Скопировать текст', fn: () => navigator.clipboard.writeText((n.title ? n.title + '\n\n' : '') + n.body).then(() => toast('Скопировано')) },
+    { label: '📋 Скопировать текст', fn: () => { const t = (n.title ? n.title + '\n\n' : '') + n.body;
+      if (IS_APP) { Android.copy(t); toast('Скопировано'); } else navigator.clipboard.writeText(t).then(() => toast('Скопировано')); } },
     { label: '⬇️ Скачать заметку (.txt)', fn: () => download(safe(n.title) + '.txt', (n.title ? n.title + '\n\n' : '') + n.body) },
     { label: '🗑 Удалить заметку', danger: true, fn: async () => {
       if (!await sure('Удалить заметку?')) return;
