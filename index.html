@@ -92,7 +92,7 @@
   .sheet .danger { color: var(--danger); }
   .sheet .hint { color: var(--muted); font-size: 13px; padding: 8px 16px; }
 
-  .dlg { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; z-index: 15;
+  .dlg { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; z-index: 40;
     align-items: center; justify-content: center; padding: 20px; }
   .dlg.open { display: flex; }
   .dlg-box { background: var(--panel); border-radius: 16px; padding: 20px; width: 100%; max-width: 380px; }
@@ -106,8 +106,26 @@
   #dlgYes.danger { background: var(--danger); color: #fff; }
   .toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom));
     transform: translateX(-50%); background: #000c; padding: 10px 16px; border-radius: 10px;
-    font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+    font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 50; }
   .toast.show { opacity: 1; }
+
+  .photos { display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px 2px; flex: none;
+    scrollbar-width: none; }
+  .photos::-webkit-scrollbar { display: none; }
+  .photos .ph { flex: none; width: 76px; height: 76px; border-radius: 12px; overflow: hidden;
+    background: var(--panel); padding: 0; }
+  .photos .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photos .add { display: grid; place-items: center; font-size: 26px; color: var(--muted);
+    border: 1px dashed var(--line); background: none; }
+  .viewer { position: fixed; inset: 0; background: #000; z-index: 30; display: none;
+    flex-direction: column; padding-top: env(safe-area-inset-top); }
+  .viewer.open { display: flex; }
+  .viewer .bar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }
+  .viewer .bar span { flex: 1; text-align: center; color: var(--muted); font-size: 14px; }
+  .viewer .pic { flex: 1; display: grid; place-items: center; min-height: 0; position: relative; }
+  .viewer .pic img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .viewer .nav { position: absolute; top: 0; bottom: 0; width: 30%; }
+  .viewer .prev { left: 0; } .viewer .next { right: 0; }
 
   /* Телефон: показываем один экран за раз */
   @media (max-width: 760px) {
@@ -154,11 +172,13 @@
       <button class="icon back" id="toList" title="Назад">←</button>
       <span style="flex:1"></span>
       <select id="moveTo" title="Папка"></select>
+      <button class="icon" id="photoBtn" title="Добавить фото">📷</button>
       <button class="icon" id="noteMenuBtn" title="Ещё">⋯</button>
     </header>
     <div class="placeholder" id="noNote">Выбери заметку или создай новую</div>
     <input class="title-in" id="title" placeholder="Заголовок" hidden>
     <div class="meta" id="meta" hidden></div>
+    <div class="photos" id="photos" hidden></div>
     <textarea class="body-in" id="body" placeholder="Пиши тут…" hidden></textarea>
   </section>
 
@@ -172,6 +192,16 @@
   <div class="dlg-b"><button type="button" id="dlgNo">Отмена</button><button type="submit" id="dlgYes">OK</button></div>
 </form></div>
 <div class="toast" id="toast"></div>
+<div class="viewer" id="viewer">
+  <div class="bar">
+    <button class="icon" id="vClose" title="Закрыть">✕</button>
+    <span id="vCount"></span>
+    <button class="icon" id="vSave" title="Сохранить в «Загрузки»">⬇️</button>
+    <button class="icon" id="vDel" title="Удалить фото">🗑</button>
+  </div>
+  <div class="pic"><img id="vImg" alt=""><button class="nav prev" id="vPrev"></button><button class="nav next" id="vNext"></button></div>
+</div>
+<input type="file" id="photoFile" accept="image/*" multiple hidden>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 <input type="file" id="importTxt" accept=".txt,.md,text/plain,text/markdown" multiple hidden>
 
@@ -224,6 +254,7 @@ function go(v) {
 // кнопка «назад» в Android-приложении
 window.androidBack = () => {
   if ($('dlg').classList.contains('open')) { $('dlgNo').click(); return true; }
+  if ($('viewer').classList.contains('open')) { closeViewer(); return true; }
   if ($('menu').classList.contains('open')) { closeMenu(); return true; }
   if (document.body.dataset.view === 'folders') return false;
   history.back(); return true;
@@ -269,19 +300,20 @@ function renderList() {
   }
   $('noteList').innerHTML = notes.map(n => {
     const lines = n.body.split('\n').filter(l => l.trim());
-    const title = n.title.trim() || lines[0] || 'Без названия';
+    const title = n.title.trim() || lines[0] || ((n.photos || []).length ? 'Фото' : 'Без названия');
     const prev = (n.title.trim() ? lines[0] : lines[1]) || '';
     const where = curFolder === ALL && n.folderId ? ` · <span class="f">${esc(folderName(n.folderId))}</span>` : '';
     return `<button class="note ${curNote === n.id ? 'active' : ''}" data-n="${n.id}">
       <div class="t">${n.pinned ? '📌 ' : ''}${esc(title)}</div>${prev ? `<div class="p">${esc(prev)}</div>` : ''}
-      <div class="d">${fmt(n.updated)}${where}</div></button>`;
+      <div class="d">${fmt(n.updated)}${(n.photos || []).length ? ` · 🖼 ${n.photos.length}` : ''}${where}</div></button>`;
   }).join('');
 }
 
 function renderEditor() {
   const n = db.notes.find(x => x.id === curNote);
   ['title', 'body', 'meta'].forEach(id => $(id).hidden = !n);
-  $('noNote').hidden = !!n; $('moveTo').hidden = !n; $('noteMenuBtn').hidden = !n;
+  $('noNote').hidden = !!n; $('moveTo').hidden = !n; $('noteMenuBtn').hidden = !n; $('photoBtn').hidden = !n;
+  renderPhotos(n);
   if (!n) return;
   if ($('title').value !== n.title) $('title').value = n.title;
   if ($('body').value !== n.body) $('body').value = n.body;
@@ -314,7 +346,7 @@ function newNote() {
 // Пустые заметки не оставляем
 function closeEmptyNote(except) {
   const n = db.notes.find(x => x.id === curNote);
-  if (n && n.id !== except && !n.title.trim() && !n.body.trim()) {
+  if (n && n.id !== except && !n.title.trim() && !n.body.trim() && !(n.photos || []).length) {
     db.notes = db.notes.filter(x => x.id !== n.id); curNote = null; save();
   }
 }
@@ -372,14 +404,20 @@ const stamp = () => new Date().toISOString().slice(0, 10);
 
 const BKEY = 'my-notes-last-backup';
 const lastBackup = () => +localStorage.getItem(BKEY) || 0;
-function exportJSON() {
-  if (!download(`notes-backup-${stamp()}.json`, JSON.stringify(db, null, 1), 'application/json')) return;
+async function exportJSON() {
+  // фото кладём в ту же копию, чтобы восстановить всё одним файлом
+  const photos = {};
+  for (const n of db.notes) for (const id of n.photos || []) {
+    const d = await Photos.get(id); if (d) photos[id] = d;
+  }
+  const data = Object.keys(photos).length ? { ...db, photos } : db;
+  if (!download(`notes-backup-${stamp()}.json`, JSON.stringify(data), 'application/json')) return;
   localStorage.setItem(BKEY, Date.now()); renderBackup(); if (!IS_APP) toast('Копия сохранена в «Загрузки»');
 }
 // Напоминание: есть изменения после последней копии и прошло больше 3 дней
 function renderBackup() {
   const lb = lastBackup();
-  const changed = db.notes.some(n => n.updated > lb && (n.title.trim() || n.body.trim()));
+  const changed = db.notes.some(n => n.updated > lb && (n.title.trim() || n.body.trim() || (n.photos || []).length));
   // в приложении заметки не зависят от Chrome — напоминаем реже, раз в неделю
   $('backupBar').hidden = !(changed && Date.now() - lb > (IS_APP ? 7 : 3) * 864e5);
   $('lastBackup').textContent = lb ? 'Последняя копия: ' + fmt(lb) + '.' : 'Копий ещё не было.';
@@ -404,12 +442,129 @@ function importJSON(file) {
       const fIds = new Set(db.folders.map(f => f.id)), nIds = new Set(db.notes.map(n => n.id));
       (d.folders || []).forEach(f => { if (!fIds.has(f.id)) db.folders.push(f); });
       let added = 0;
-      d.notes.forEach(n => { if (!nIds.has(n.id)) { db.notes.push(n); added++; } });
+      const fresh = d.notes.filter(n => !nIds.has(n.id));
+      fresh.forEach(n => { db.notes.push(n); added++; });
       save(true); renderAll(); toast(`Добавлено заметок: ${added}`);
+      restorePhotos(fresh, d.photos || {});
     } catch { toast('Это не похоже на файл резервной копии'); }
   };
   r.readAsText(file);
 }
+
+/* ---------- Фото ---------- */
+// Фото лежат отдельно от текста: в приложении — файлами в его памяти, на сайте — в IndexedDB.
+// У каждого фото две версии: полная (до 1600px) и миниатюра для полоски.
+const Photos = IS_APP ? {
+  put: async (id, data) => { if (!Android.savePhoto(id, data.split(',')[1])) throw new Error('save'); },
+  get: async id => { const b = Android.readPhoto(id); return b ? 'data:image/jpeg;base64,' + b : null; },
+  del: id => { Android.deletePhoto(id); Android.deletePhoto(id + '_t'); },
+} : (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((ok, no) => {
+    const r = indexedDB.open('my-notes-photos', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('p');
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  }));
+  const tx = async (mode, fn) => { const d = await open(); return new Promise((ok, no) => {
+    const t = d.transaction('p', mode), req = fn(t.objectStore('p'));
+    t.oncomplete = () => ok(req && req.result); t.onerror = () => no(t.error); }); };
+  return {
+    put: (id, data) => tx('readwrite', s => s.put(data, id)),
+    get: id => tx('readonly', s => s.get(id)).then(v => v || null),
+    del: id => { tx('readwrite', s => { s.delete(id); s.delete(id + '_t'); }); },
+  };
+})();
+
+function shrink(src, max, q) {
+  return new Promise((ok, no) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      ok(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = () => no(new Error('decode'));
+    img.src = src;
+  });
+}
+const fileToUrl = f => new Promise((ok, no) => { const r = new FileReader();
+  r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+
+async function addPhotos(files) {
+  const n = db.notes.find(x => x.id === curNote); if (!n || !files.length) return;
+  toast(files.length > 1 ? `Добавляю ${files.length} фото…` : 'Добавляю фото…');
+  let ok = 0, bad = 0;
+  for (const f of files) {
+    try {
+      const src = await fileToUrl(f);
+      const full = await shrink(src, 1600, 0.85), thumb = await shrink(full, 240, 0.8);
+      const id = 'p' + uid();
+      await Photos.put(id, full); await Photos.put(id + '_t', thumb);
+      (n.photos = n.photos || []).push(id); ok++;
+    } catch { bad++; }
+  }
+  n.updated = Date.now(); save(true); renderAll();
+  requestAnimationFrame(() => { $('photos').scrollLeft = $('photos').scrollWidth; });
+  toast(bad ? `Добавлено: ${ok}. Не открылось: ${bad} (формат не поддерживается)` : `Добавлено фото: ${ok}`);
+}
+
+function renderPhotos(n) {
+  const box = $('photos'), list = n ? n.photos || [] : [];
+  box.hidden = !list.length;
+  if (box.dataset.ids === list.join()) return; // не перерисовываем зря, чтобы не мигало
+  box.dataset.ids = list.join();
+  box.innerHTML = list.map((id, i) => `<button class="ph" data-i="${i}"><img data-p="${id}" alt=""></button>`).join('')
+    + (list.length ? '<button class="ph add" id="photoAdd" title="Добавить ещё">＋</button>' : '');
+  box.querySelectorAll('img[data-p]').forEach(img =>
+    Photos.get(img.dataset.p + '_t').then(d => d || Photos.get(img.dataset.p)).then(d => { if (d) img.src = d; }));
+}
+
+let vIdx = 0;
+function openViewer(i) { vIdx = i; $('viewer').classList.add('open'); showViewer(); }
+function closeViewer() { $('viewer').classList.remove('open'); $('vImg').removeAttribute('src'); }
+function showViewer() {
+  const n = db.notes.find(x => x.id === curNote), list = (n && n.photos) || [];
+  if (!list.length) return closeViewer();
+  vIdx = (vIdx + list.length) % list.length;
+  $('vCount').textContent = list.length > 1 ? `${vIdx + 1} из ${list.length}` : '';
+  $('vPrev').hidden = $('vNext').hidden = list.length < 2;
+  const id = list[vIdx]; $('vImg').removeAttribute('src');
+  Photos.get(id).then(d => { if (d && list[vIdx] === id) $('vImg').src = d; });
+}
+async function restorePhotos(notes, photos) {
+  let missing = 0;
+  for (const n of notes) for (const id of n.photos || []) {
+    const d = photos[id];
+    if (!d) { missing++; continue; }
+    try { await Photos.put(id, d); await Photos.put(id + '_t', await shrink(d, 240, 0.8)); } catch { missing++; }
+  }
+  renderAll();
+  if (missing) toast(`Не удалось восстановить фото: ${missing}`);
+}
+
+$('photoBtn').onclick = () => $('photoFile').click();
+$('photoFile').onchange = e => { const f = [...e.target.files]; e.target.value = ''; addPhotos(f); };
+$('photos').onclick = e => {
+  if (e.target.closest('#photoAdd')) return $('photoFile').click();
+  const b = e.target.closest('.ph[data-i]'); if (b) openViewer(+b.dataset.i);
+};
+$('vClose').onclick = closeViewer;
+$('vPrev').onclick = () => { vIdx--; showViewer(); };
+$('vNext').onclick = () => { vIdx++; showViewer(); };
+$('vSave').onclick = async () => {
+  const n = db.notes.find(x => x.id === curNote); const id = n && n.photos[vIdx]; if (!id) return;
+  const d = await Photos.get(id); if (!d) return;
+  if (IS_APP) Android.savePhotoToDownloads(id, d.split(',')[1]);
+  else { const a = document.createElement('a'); a.href = d; a.download = `photo-${stamp()}-${vIdx + 1}.jpg`; a.click(); }
+};
+$('vDel').onclick = async () => {
+  const n = db.notes.find(x => x.id === curNote); const id = n && n.photos[vIdx]; if (!id) return;
+  if (!await sure('Удалить это фото?')) return;
+  n.photos.splice(vIdx, 1); Photos.del(id); n.updated = Date.now(); save(true);
+  renderAll(); showViewer();
+};
 
 /* ---------- События ---------- */
 $('folderList').onclick = e => {
@@ -477,6 +632,7 @@ $('noteMenuBtn').onclick = () => {
     { label: '⬇️ Скачать заметку (.txt)', fn: () => download(safe(n.title) + '.txt', (n.title ? n.title + '\n\n' : '') + n.body) },
     { label: '🗑 Удалить заметку', danger: true, fn: async () => {
       if (!await sure('Удалить заметку?')) return;
+      (n.photos || []).forEach(Photos.del);
       db.notes = db.notes.filter(x => x.id !== n.id); curNote = null; save(true); renderAll();
       if (document.body.dataset.view === 'editor') history.back(); } },
   ]);
